@@ -8,7 +8,8 @@ const $ = (id) => document.getElementById(id);
 const el = {
   capture: $("capture"), working: $("working"), workspace: $("workspace"), transport: $("transport"),
   rec: $("rec"), recStatus: $("rec-status"), live: $("live"), upload: $("upload"), file: $("file"),
-  demo: $("demo"), captureError: $("capture-error"), workingTitle: $("working-title"), steps: $("steps"),
+  demo: $("demo"), captureError: $("capture-error"), captureNotice: $("capture-notice"),
+  takeActions: $("take-actions"), retryTake: $("retry-take"), playTake: $("play-take"), workingTitle: $("working-title"), steps: $("steps"),
   newIdea: $("new-idea"), brand: $("brand"), facts: $("melody-facts"), playHum: $("play-hum"),
   key: $("key"), bpm: $("bpm"), tempoHalf: $("tempo-half"), tempoDouble: $("tempo-double"),
   reset: $("reset-settings"), roll: $("roll"), workspaceError: $("workspace-error"),
@@ -18,6 +19,7 @@ const el = {
 const metreButtons = [...document.querySelectorAll("[data-bpb]")];
 
 const MAX_RECORD_SECONDS = 60;
+const IDLE_STATUS = "Press to record. 5–30 seconds of humming works best.";
 const KEY_NAMES = {
   major: ["C", "D♭", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"],
   minor: ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "G♯", "A", "B♭", "B"],
@@ -56,6 +58,16 @@ function showError(target, message) {
   target.hidden = !message;
 }
 
+/** Capture-screen message. If there is a take, offer to play it, and to resend it when that could help. */
+function showCaptureError(message, retry = false) {
+  player.stopSolo();
+  el.captureError.textContent = message ?? "";
+  el.captureNotice.hidden = !message;
+  el.takeActions.hidden = !message || !state.hum;
+  el.retryTake.hidden = !retry;
+  if (message) el.captureNotice.scrollIntoView({ block: "nearest" });
+}
+
 function showSteps(title, labels) {
   el.workingTitle.textContent = title;
   el.steps.innerHTML = "";
@@ -78,12 +90,16 @@ const recorder = new Recorder();
 let recording = null; // { startedAt, trace, frame }
 
 async function startRecording() {
-  showError(el.captureError, null);
+  state.hum = null;
+  showCaptureError(null);
+  api.wake();
   el.rec.disabled = true;
+  el.recStatus.textContent = "Starting your microphone…";
   try {
     await recorder.start();
   } catch (err) {
-    showError(el.captureError, err.message);
+    el.recStatus.textContent = IDLE_STATUS;
+    showCaptureError(err.message);
     return;
   } finally {
     el.rec.disabled = false;
@@ -116,7 +132,7 @@ async function stopRecording() {
   el.rec.setAttribute("aria-label", "Start recording");
   el.rec.style.removeProperty("--level");
   el.capture.classList.remove("is-recording");
-  el.recStatus.textContent = "Press to record. 5–30 seconds of humming works best.";
+  el.recStatus.textContent = IDLE_STATUS;
   try {
     await handleTake(await recorder.stop());
   } catch (err) {
@@ -124,26 +140,29 @@ async function stopRecording() {
   }
 }
 
-function backToCapture(message) {
+function backToCapture(message, retry = false) {
   show("capture");
-  showError(el.captureError, message);
+  showCaptureError(message, retry);
 }
 
 async function handleTake(buffer) {
+  state.hum = buffer;
   if (buffer.duration > MAX_TAKE_SECONDS) {
     return backToCapture(`That take is ${Math.round(buffer.duration)} seconds long. Keep it under ${MAX_TAKE_SECONDS}.`);
   }
   if (buffer.duration < 1.5) {
     return backToCapture("That take is very short. Hum for at least a couple of seconds.");
   }
-  state.hum = buffer;
   state.muted = {};
   beginWorking("Listening to your take…");
   try {
-    const project = await api.createProject(await toAnalysisWav(buffer));
+    const project = await api.createProject(await toAnalysisWav(buffer), {
+      onWait: () => (el.workingTitle.textContent = "Waking up the server — this can take a minute…"),
+    });
+    el.workingTitle.textContent = "Producing your four versions…";
     await openProject(project);
   } catch (err) {
-    backToCapture(err.message);
+    backToCapture(err.message, err.retryable);
   }
 }
 
@@ -379,12 +398,23 @@ function frame() {
 
 el.rec.addEventListener("click", () => (recording ? stopRecording() : startRecording()));
 
+el.retryTake.addEventListener("click", () => state.hum && handleTake(state.hum));
+el.playTake.addEventListener("click", () => {
+  if (player.solo) return player.stopSolo();
+  el.playTake.setAttribute("aria-pressed", "true");
+  el.playTake.textContent = "Stop";
+  player.playSolo(state.hum, () => {
+    el.playTake.setAttribute("aria-pressed", "false");
+    el.playTake.textContent = "Play what was recorded";
+  });
+});
+
 el.upload.addEventListener("click", () => el.file.click());
 el.file.addEventListener("change", async () => {
   const file = el.file.files[0];
   el.file.value = "";
   if (!file) return;
-  showError(el.captureError, null);
+  showCaptureError(null);
   try {
     await handleTake(await decodeAudio(await file.arrayBuffer()));
   } catch (err) {
@@ -393,7 +423,7 @@ el.file.addEventListener("change", async () => {
 });
 
 el.demo.addEventListener("click", async () => {
-  showError(el.captureError, null);
+  showCaptureError(null);
   el.demo.disabled = true;
   try {
     await handleTake(await decodeAudio(await api.fetchAudio("/api/demo/hum.wav")));
@@ -414,7 +444,7 @@ function startOver(event) {
   state.project = null;
   state.hum = null;
   history.replaceState(null, "", location.pathname);
-  showError(el.captureError, null);
+  showCaptureError(null);
   show("capture");
 }
 el.newIdea.addEventListener("click", startOver);

@@ -101,6 +101,18 @@ export class Recorder {
     if (!navigator.mediaDevices?.getUserMedia) {
       throw new Error("This browser can't record audio here. Upload a file instead.");
     }
+    // Created before the first await so it counts as part of the click; made
+    // later, browsers may start it paused and it would capture nothing.
+    this.#ctx = new AudioContext();
+    try {
+      await this.#connect();
+    } catch (err) {
+      await this.#release();
+      throw err;
+    }
+  }
+
+  async #connect() {
     try {
       this.#stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
@@ -113,7 +125,6 @@ export class Recorder {
           : "No microphone was found. Plug one in, or upload a file instead.",
       );
     }
-    this.#ctx = new AudioContext();
     await this.#ctx.audioWorklet.addModule("js/recorder-worklet.js");
     const source = this.#ctx.createMediaStreamSource(this.#stream);
     this.#node = new AudioWorkletNode(this.#ctx, "recorder");
@@ -128,6 +139,26 @@ export class Recorder {
     this.#scratch = new Float32Array(this.#analyser.fftSize);
     source.connect(this.#node);
     source.connect(this.#analyser);
+    await this.#ensureRunning();
+  }
+
+  /** Don't show a running timer unless audio is really arriving. */
+  async #ensureRunning() {
+    const deadline = performance.now() + 3000;
+    while (!this.#chunks.length) {
+      if (performance.now() > deadline) {
+        throw new Error("Your browser didn't start the microphone. Press record again, or reload the page.");
+      }
+      if (this.#ctx.state !== "running") this.#ctx.resume().catch(() => {}); // may never settle: don't await
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
+
+  async #release() {
+    this.#stream?.getTracks().forEach((t) => t.stop());
+    this.#node?.disconnect();
+    if (this.#ctx && this.#ctx.state !== "closed") await this.#ctx.close();
+    this.#stream = this.#node = this.#ctx = this.#analyser = null;
   }
 
   /** Current loudness and pitch, for the live display. */
@@ -141,21 +172,25 @@ export class Recorder {
     const sampleRate = this.#ctx.sampleRate;
     this.#node.port.postMessage("flush");
     await new Promise((resolve) => setTimeout(resolve, 60));
-    this.#stream.getTracks().forEach((t) => t.stop());
-    this.#node.disconnect();
-    await this.#ctx.close();
-    this.#analyser = null;
+    await this.#release();
 
     const length = this.#chunks.reduce((n, c) => n + c.length, 0);
     if (!length) throw new Error("Nothing was recorded. Check your microphone and try again.");
     const buffer = new AudioBuffer({ length, sampleRate, numberOfChannels: 1 });
     const data = buffer.getChannelData(0);
     let offset = 0;
+    let peak = 0;
     for (const chunk of this.#chunks) {
       data.set(chunk, offset);
       offset += chunk.length;
+      for (const v of chunk) peak = Math.max(peak, Math.abs(v));
     }
     this.#chunks = [];
+    if (peak < 1e-4) {
+      throw new Error(
+        "Your microphone sent only silence. Check that it isn't muted and that the right one is selected in your browser and system settings.",
+      );
+    }
     return buffer;
   }
 }

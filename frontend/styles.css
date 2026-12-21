@@ -257,9 +257,21 @@ main {
   visibility: hidden;
 }
 
-.capture .error {
-  margin-top: 20px;
+.notice {
+  margin-top: 24px;
   max-width: 52ch;
+  padding: 14px 18px;
+  border: 1px solid var(--danger);
+  border-radius: 12px;
+  background: var(--panel);
+}
+
+.notice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 12px;
 }
 
 /* ------------------------------------------------------------ working */

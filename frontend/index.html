@@ -41,7 +41,13 @@
           <input type="file" id="file" accept="audio/*,.wav,.mp3,.m4a,.ogg,.webm" hidden />
           <button class="ghost" id="demo">Try a demo hum</button>
         </div>
-        <p class="error" id="capture-error" role="alert" hidden></p>
+        <div class="notice" id="capture-notice" role="alert" hidden>
+          <p id="capture-error"></p>
+          <div class="notice-actions" id="take-actions" hidden>
+            <button class="ghost small" id="retry-take">Try again with this take</button>
+            <button class="ghost small" id="play-take" aria-pressed="false">Play what was recorded</button>
+          </div>
+        </div>
       </section>
 
       <!-- 2. Working -->

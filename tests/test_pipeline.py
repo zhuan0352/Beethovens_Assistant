@@ -153,3 +153,28 @@ def test_varied_takes(name, seed):
     result = arrange_project(transcription, beats_per_bar=beats_per_bar)
     assert abs(result["bpm"] - bpm) < 0.02 * bpm
     assert result["key"]["name"] == key
+
+
+def _band_noise(n, lo, hi, seed=5):
+    spectrum = np.fft.rfft(np.random.default_rng(seed).normal(size=n))
+    f = np.fft.rfftfreq(n, 1 / ANALYSIS_SR)
+    spectrum[(f < lo) | (f > hi)] = 0
+    y = np.fft.irfft(spectrum, n)
+    return y / np.sqrt((y**2).mean())
+
+
+@pytest.mark.parametrize("problem", ["quiet", "rumble", "mains hum", "fan"])
+def test_real_microphone_conditions(problem):
+    """Raw laptop-mic takes: very quiet, or with a background nearly as loud as the voice."""
+    x = synth_hum().astype(np.float64)
+    x /= np.sqrt((x[np.abs(x) > 0.01] ** 2).mean())
+    t = np.arange(len(x)) / ANALYSIS_SR
+    if problem == "rumble":
+        x += 2.0 * _band_noise(len(x), 8, 50)
+    elif problem == "mains hum":
+        x += 0.5 * np.sqrt(2) * sum(np.sin(2 * np.pi * 60 * h * t) / h for h in (1, 2, 3))
+    elif problem == "fan":
+        x += 0.5 * _band_noise(len(x), 60, 3000)
+    level = 0.001 if problem == "quiet" else 0.02
+    result = transcribe((x * level).astype(np.float32), ANALYSIS_SR)
+    assert [n["pitch"] for n in result["raw_notes"]] == [p for p, _ in ODE_TO_JOY]

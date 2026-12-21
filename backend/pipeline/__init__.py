@@ -11,6 +11,7 @@ from dataclasses import asdict
 
 from .arrange import build_all
 from .audio import ANALYSIS_SR, resample
+from .cleanup import clean_take
 from .harmony import Key, detect_key, harmonize
 from .notes import RawNote, segment_notes
 from .pitch import track_pitch
@@ -23,7 +24,7 @@ class NoMelodyError(ValueError):
 
 def transcribe(samples, sr: int) -> dict:
     """Audio -> raw notes in seconds, plus what the UI needs to draw the take."""
-    x = resample(samples, sr, ANALYSIS_SR)
+    x = clean_take(resample(samples, sr, ANALYSIS_SR), ANALYSIS_SR)
     track = track_pitch(x, ANALYSIS_SR)
     notes, tuning_cents, contour = segment_notes(track)
     if len(notes) < 2:
